@@ -39,9 +39,7 @@ window.addEventListener?.("offline", () => {
     waitingForOnline = true;
     window.clearTimeout(reconnectTimeout);
     reconnectTimeout = undefined;
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
-        sendButton.disabled = true;
-    }
+    sendButton.disabled = true;
     showStatus("网络已断开，等待恢复", "muted");
 });
 
@@ -85,6 +83,13 @@ function scheduleReconnect(statusText = "连接中断，正在重连") {
     reconnectTimeout = window.setTimeout(connectSender, delay);
 }
 
+function clearPendingSend() {
+    sending = false;
+    pendingText = undefined;
+    window.clearTimeout(acknowledgementTimeout);
+    acknowledgementTimeout = undefined;
+}
+
 function connectSender() {
     window.clearTimeout(reconnectTimeout);
     reconnectTimeout = undefined;
@@ -92,6 +97,11 @@ function connectSender() {
 
     const oldSocket = socket;
     socket = undefined;
+    // The replaced socket may never emit close. Keep the draft for a manual retry.
+    if (sending) {
+        clearPendingSend();
+        showMessage("未收到发送确认，请检查接收端后重试", "warning");
+    }
     if (oldSocket && oldSocket.readyState <= WebSocket.OPEN) {
         try {
             oldSocket.close(1000, "reconnect");
@@ -133,7 +143,7 @@ function connectSender() {
         acknowledgementTimeout = undefined;
         const acknowledgedText = pendingText;
         pendingText = undefined;
-        sendButton.disabled = false;
+        sendButton.disabled = isBrowserOffline();
         if (payload.success) {
             showMessage("发送成功", "success");
             if (textInput.value === acknowledgedText) {
@@ -148,10 +158,7 @@ function connectSender() {
     currentSocket.addEventListener("close", (event) => {
         if (socket !== currentSocket) return;
         socket = undefined;
-        sending = false;
-        pendingText = undefined;
-        window.clearTimeout(acknowledgementTimeout);
-        acknowledgementTimeout = undefined;
+        clearPendingSend();
         sendButton.disabled = true;
 
         const code = event?.code;
@@ -188,7 +195,7 @@ function sendText() {
         return;
     }
 
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
+    if (isBrowserOffline() || !socket || socket.readyState !== WebSocket.OPEN) {
         showMessage("连接尚未就绪", "danger");
         return;
     }
@@ -201,10 +208,7 @@ function sendText() {
         sendingSocket.send(JSON.stringify({ type: "text", text }));
         acknowledgementTimeout = window.setTimeout(() => {
             if (socket !== sendingSocket || !sending) return;
-            sending = false;
-            pendingText = undefined;
-            window.clearTimeout(acknowledgementTimeout);
-            acknowledgementTimeout = undefined;
+            clearPendingSend();
             socket = undefined;
             try {
                 sendingSocket.close(1000, "Acknowledgement timeout");
@@ -216,10 +220,7 @@ function sendText() {
             scheduleReconnect("连接超时，正在重连");
         }, 15_000);
     } catch {
-        sending = false;
-        pendingText = undefined;
-        window.clearTimeout(acknowledgementTimeout);
-        acknowledgementTimeout = undefined;
+        clearPendingSend();
         sendButton.disabled = !socket || socket.readyState !== WebSocket.OPEN;
         showMessage("发送失败，请重试", "danger");
     }

@@ -336,6 +336,28 @@ test("offline pauses reconnect loops and online resumes immediately", async () =
   assert.equal(senderPage.sockets.length, 2);
 });
 
+test("reconnecting before a pending socket closes allows a manual retry without replay", async () => {
+  const page = harness("receive", `?sid=${"s".repeat(43)}`);
+  const first = page.sockets[0];
+  await first.open();
+  page.get("text-input").value = "draft";
+  await page.get("send-btn").emit("click");
+  page.navigator.onLine = false;
+  await page.window.emit("offline");
+  page.navigator.onLine = true;
+  await page.window.emit("online");
+  const next = page.sockets[1];
+  await next.open();
+  assert.equal(next.messages.length, 0);
+  assert.equal([...page.timers.values()].some(timer => timer.delay === 15000), false);
+  await page.get("send-btn").emit("click");
+  assert.equal(next.messages[0].text, "draft");
+  await first.message({ type: "sent", success: true });
+  assert.equal(page.get("text-input").value, "draft");
+  await next.message({ type: "sent", success: true });
+  assert.equal(page.get("text-input").value, "");
+});
+
 test("invalid QR parameters never open a websocket or start reconnect loops", () => {
   for (const search of ["", "?sid=short", `?sid=${"%2F".repeat(32)}`]) {
     const page = harness("receive", search);
